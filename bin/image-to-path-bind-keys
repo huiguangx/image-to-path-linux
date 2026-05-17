@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# image-to-path-bind-keys
+#
+# Optional: bind PrintScreen / Ctrl+PrintScreen on GNOME to the helper scripts.
+# This DISABLES GNOME's built-in screenshot UI so it doesn't fight us.
+#
+# Run once after install. Re-runnable.
+set -euo pipefail
+
+if ! command -v gsettings >/dev/null 2>&1; then
+  echo "gsettings not found — are you on GNOME?" >&2
+  exit 1
+fi
+
+# 1) Free up PrintScreen by disabling GNOME's built-in screenshot bindings.
+for key in \
+  show-screenshot-ui \
+  screenshot \
+  screenshot-window \
+  screenshot-flash \
+  show-screen-recording-ui \
+  area-screenshot \
+  area-screenshot-clip \
+  window-screenshot \
+  window-screenshot-clip \
+  screenshot-clip; do
+  gsettings set "org.gnome.shell.keybindings" "$key" "[]" 2>/dev/null || true
+  gsettings set "org.gnome.settings-daemon.plugins.media-keys" "$key" "[]" 2>/dev/null || true
+done
+
+# 2) Register two custom keybindings.
+SCHEMA="org.gnome.settings-daemon.plugins.media-keys"
+BASE="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
+SLOT1="$BASE/image-to-path-region/"
+SLOT2="$BASE/image-to-path-region-clip/"
+
+gsettings set "$SCHEMA" custom-keybindings "['$SLOT1', '$SLOT2']"
+
+CK="org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
+
+gsettings set "$CK:$SLOT1" name 'Image to Path: region capture'
+gsettings set "$CK:$SLOT1" command "$HOME/.local/bin/image-to-path-region"
+gsettings set "$CK:$SLOT1" binding 'Print'
+
+gsettings set "$CK:$SLOT2" name 'Image to Path: region to clipboard'
+gsettings set "$CK:$SLOT2" command "$HOME/.local/bin/image-to-path-region-clip"
+gsettings set "$CK:$SLOT2" binding '<Primary>Print'
+
+echo "Bound:"
+echo "  PrintScreen        -> image-to-path-region"
+echo "  Ctrl+PrintScreen   -> image-to-path-region-clip"

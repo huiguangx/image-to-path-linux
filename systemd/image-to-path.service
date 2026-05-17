@@ -1,0 +1,13 @@
+[Unit]
+Description=image-to-path: turn clipboard images into file paths
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/image-to-path-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

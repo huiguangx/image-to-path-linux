@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# image-to-path-region-clip
+# Region screenshot -> put image on the clipboard ONLY.
+# Drops a skip marker so the daemon doesn't save the image or swap the clipboard.
+set -euo pipefail
+SAVE_DIR="${IMAGE_TO_PATH_DIR:-$HOME/Pictures/screenshots}"
+mkdir -p "$SAVE_DIR"
+: > "$SAVE_DIR/.skip-next-clipboard-swap"
+maim --select --hidecursor --quality 10 --format png | \
+  xclip -selection clipboard -t image/png -i

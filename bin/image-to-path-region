@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# image-to-path-region
+# Region screenshot -> save file + put it on the clipboard.
+# The daemon will then swap the clipboard image for the saved file path.
+set -euo pipefail
+maim --select --hidecursor --quality 10 --format png | \
+  xclip -selection clipboard -t image/png -i

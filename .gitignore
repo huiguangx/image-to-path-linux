@@ -1,0 +1,11 @@
+# Build artefacts / editor caches
+__pycache__/
+*.pyc
+*.pyo
+*.swp
+*.swo
+.DS_Store
+
+# Local logs / runtime data
+*.log
+.skip-next-clipboard-swap

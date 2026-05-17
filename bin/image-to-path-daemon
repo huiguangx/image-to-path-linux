@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""
+image-to-path-daemon
+
+Linux/X11 port of the ImageToPath workflow:
+  - Watch the X clipboard for images
+  - When an image appears, save it to SAVE_DIR as a timestamped PNG
+  - Replace the clipboard contents with the saved file path
+
+Companion scripts (image-to-path-region, image-to-path-region-clip) drop a
+marker next to a saved file to skip the "swap clipboard back to path" step
+when only the image bytes are wanted.
+"""
+
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+SAVE_DIR = Path(os.environ.get("IMAGE_TO_PATH_DIR", str(Path.home() / "Pictures" / "screenshots")))
+POLL_INTERVAL = float(os.environ.get("IMAGE_TO_PATH_INTERVAL", "0.4"))
+NAME_FORMAT = "%Y%m%d_%H%M%S"
+SKIP_MARKER = SAVE_DIR / ".skip-next-clipboard-swap"
+
+
+def log(msg: str) -> None:
+    print(f"[image-to-path] {msg}", flush=True)
+
+
+def notify(summary: str, body: str = "") -> None:
+    try:
+        subprocess.run(
+            ["notify-send", "-a", "image-to-path", "-i", "image-x-generic", summary, body],
+            check=False,
+            timeout=3,
+        )
+    except Exception:
+        pass
+
+
+def clipboard_targets() -> list[str]:
+    try:
+        out = subprocess.run(
+            ["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"],
+            capture_output=True,
+            timeout=2,
+            text=True,
+        )
+    except Exception:
+        return []
+    if out.returncode != 0:
+        return []
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def pick_image_target(targets: list[str]) -> str | None:
+    for preferred in ("image/png", "image/x-png", "image/bmp", "image/jpeg", "image/jpg"):
+        if preferred in targets:
+            return preferred
+    for t in targets:
+        if t.startswith("image/"):
+            return t
+    return None
+
+
+def read_clipboard_image(target: str) -> bytes | None:
+    try:
+        out = subprocess.run(
+            ["xclip", "-selection", "clipboard", "-t", target, "-o"],
+            capture_output=True,
+            timeout=5,
+        )
+    except Exception:
+        return None
+    if out.returncode != 0 or not out.stdout:
+        return None
+    return out.stdout
+
+
+def write_clipboard_text(text: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["xclip", "-selection", "clipboard", "-t", "text/plain"],
+            input=text.encode("utf-8"),
+            capture_output=True,
+            timeout=2,
+        )
+    except Exception:
+        return False
+    return proc.returncode == 0
+
+
+def ext_for_target(target: str) -> str:
+    if "png" in target:
+        return ".png"
+    if "jpeg" in target or "jpg" in target:
+        return ".jpg"
+    if "bmp" in target:
+        return ".bmp"
+    if "gif" in target:
+        return ".gif"
+    return ".png"
+
+
+def unique_path(base_dir: Path, stem: str, ext: str) -> Path:
+    candidate = base_dir / f"{stem}{ext}"
+    i = 2
+    while candidate.exists():
+        candidate = base_dir / f"{stem}_{i}{ext}"
+        i += 1
+    return candidate
+
+
+def save_bytes(data: bytes, target: str) -> Path:
+    SAVE_DIR.mkdir(parents=True, exist_ok=True)
+    stem = datetime.now().strftime(NAME_FORMAT)
+    path = unique_path(SAVE_DIR, stem, ext_for_target(target))
+    path.write_bytes(data)
+    return path
+
+
+def consume_skip_marker() -> bool:
+    if SKIP_MARKER.exists():
+        try:
+            SKIP_MARKER.unlink()
+        except Exception:
+            pass
+        return True
+    return False
+
+
+def main() -> int:
+    SAVE_DIR.mkdir(parents=True, exist_ok=True)
+    log(f"watching clipboard, saving to {SAVE_DIR}")
+
+    last_hash = ""
+    stopping = False
+
+    def stop(_signo, _frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    while not stopping:
+        try:
+            targets = clipboard_targets()
+            target = pick_image_target(targets)
+            if not target:
+                time.sleep(POLL_INTERVAL)
+                continue
+
+            data = read_clipboard_image(target)
+            if not data:
+                time.sleep(POLL_INTERVAL)
+                continue
+
+            digest = hashlib.md5(data).hexdigest()
+            if digest == last_hash:
+                time.sleep(POLL_INTERVAL)
+                continue
+
+            if consume_skip_marker():
+                last_hash = digest
+                log("skip marker present, leaving image in clipboard")
+                time.sleep(POLL_INTERVAL)
+                continue
+
+            path = save_bytes(data, target)
+            last_hash = digest
+            if write_clipboard_text(str(path)):
+                log(f"saved {path} (clipboard now holds path)")
+                notify("Image saved", str(path))
+            else:
+                log(f"saved {path} but failed to write path to clipboard")
+                notify("Image saved", f"{path}\n(failed to update clipboard)")
+        except Exception as e:
+            log(f"error: {e}")
+            time.sleep(1)
+        time.sleep(POLL_INTERVAL)
+
+    log("exiting")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
